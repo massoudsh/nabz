@@ -8,6 +8,7 @@ from statistics import mean
 from app import feedback_store
 from app.catalog import ACTION_METADATA
 from app.channels import render_message
+from app.insights import recommend_cross_sell, recommend_send_time, rfm_profile
 from app.models import (
     AbandonStage,
     Action,
@@ -130,6 +131,9 @@ def decide(customer: Customer) -> Decision:
 
     signals = compute_signals(customer)
     reasoning: list[str] = []
+    profile = rfm_profile(customer)
+    send_at = recommend_send_time(customer)
+    cross_sell = recommend_cross_sell(customer)
 
     def finalize(action: Action, channel: Channel, confidence: float) -> Decision:
         meta = ACTION_METADATA[action]
@@ -150,6 +154,11 @@ def decide(customer: Customer) -> Decision:
             confidence=round(_clamp(confidence), 2),
             do_not_disturb=(action == Action.DO_NOT_DISTURB),
             signals=signals,
+            segment=profile.segment,
+            segment_label_fa=profile.segment_label_fa,
+            recommended_send_at=send_at,
+            cross_sell_category=cross_sell,
+            loyalty_tier=profile.loyalty_tier,
         )
 
     # قانون ۱: opt-out یا اتمام سقف فرکانس

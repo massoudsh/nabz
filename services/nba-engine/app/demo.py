@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 from app.engine import decide
+from app.insights import recommend_cross_sell, recommend_send_time, rfm_profile
 from app.models import (
     AbandonStage,
     CartEvent,
@@ -12,6 +13,8 @@ from app.models import (
     ConversationIntent,
     Customer,
     Decision,
+    DemoInsightItem,
+    DemoInsights,
     DemoOverview,
     Order,
 )
@@ -36,6 +39,7 @@ def customers() -> list[Customer]:
                 updated_at=now - timedelta(hours=7),
             ),
             past_cart_abandon_stage_history=[AbandonStage.SHIPPING_COST_SEEN],
+            purchased_categories={"پوشاک": 2},
         ),
         Customer(
             customer_id="demo_niloofar",
@@ -48,6 +52,7 @@ def customers() -> list[Customer]:
                 abandon_stage=AbandonStage.PAYMENT_PAGE,
                 updated_at=now - timedelta(hours=2),
             ),
+            purchased_categories={"آرایشی": 1},
         ),
         Customer(
             customer_id="demo_ava",
@@ -61,6 +66,7 @@ def customers() -> list[Customer]:
                     occurred_at=now - timedelta(hours=4),
                 )
             ],
+            purchased_categories={"اکسسوری": 1},
         ),
         Customer(
             customer_id="demo_leila",
@@ -70,6 +76,7 @@ def customers() -> list[Customer]:
                 Order(order_id=f"l-{index}", amount=370000 + index * 10000, ordered_at=today - timedelta(days=7 * (8 - index)))
                 for index in range(8)
             ],
+            purchased_categories={"پوشاک": 5, "کیف و کفش": 1},
         ),
         Customer(
             customer_id="demo_sahar",
@@ -79,6 +86,7 @@ def customers() -> list[Customer]:
                 Order(order_id="s-1", amount=420000, ordered_at=today - timedelta(days=150)),
                 Order(order_id="s-2", amount=390000, ordered_at=today - timedelta(days=110)),
             ],
+            purchased_categories={"دیجیتال": 2},
         ),
         Customer(
             customer_id="demo_roya",
@@ -86,6 +94,7 @@ def customers() -> list[Customer]:
             preferred_channel=Channel.WHATSAPP,
             max_messages_per_week=2,
             messages_sent_last_7_days=2,
+            purchased_categories={"خانه": 1},
         ),
     ]
 
@@ -105,3 +114,21 @@ def overview() -> DemoOverview:
         action = result.recommended_action.value
         counts[action] = counts.get(action, 0) + 1
     return DemoOverview(customers=customers(), decisions=results, action_counts=counts)
+
+
+def insights() -> DemoInsights:
+    """سگمنت، زمان ارسال و پیشنهاد مکمل برای سناریوهای دمو."""
+    items = []
+    for customer in customers():
+        decision = decide(customer)
+        items.append(
+            DemoInsightItem(
+                customer_id=customer.customer_id,
+                name=customer.name,
+                next_action=decision.recommended_action,
+                rfm=rfm_profile(customer),
+                recommended_send_at=recommend_send_time(customer),
+                cross_sell_category=recommend_cross_sell(customer),
+            )
+        )
+    return DemoInsights(items=items)

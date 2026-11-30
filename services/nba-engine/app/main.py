@@ -4,12 +4,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from app import campaign_simulator, decision_store, demo, feedback_store, integration_store
+from app import campaign_simulator, decision_store, demo, feedback_store, insights, integration_store
 from app.admin import router as admin_router
 from app.auth import require_api_key
+from app.catalog import ACTION_METADATA
 from app.db import init_db
 from app.engine import decide
 from app.models import (
+    Action,
     CampaignFeedback,
     CampaignReport,
     CampaignSimulation,
@@ -17,8 +19,11 @@ from app.models import (
     ConversationIngest,
     Customer,
     CustomerSnapshot,
+    CustomerTimeline,
     Decision,
+    DemoInsights,
     DemoOverview,
+    RfmProfile,
     StorefrontCartIngest,
     StorefrontOrderIngest,
 )
@@ -135,6 +140,51 @@ def decide_demo_customer(customer_id: str) -> Decision:
 @app.post("/demo/simulations", response_model=CampaignSimulation, dependencies=[Depends(require_api_key)])
 def simulate_demo_campaign(request: CampaignSimulationRequest) -> CampaignSimulation:
     return campaign_simulator.simulate_demo_campaign(request)
+
+
+@app.post("/insights/segment", response_model=RfmProfile, dependencies=[Depends(require_api_key)])
+def segment_customer(customer: Customer) -> RfmProfile:
+    """سگمنت RFM، تخمین CLV و سطح وفاداری برای یک مشتری."""
+    return insights.rfm_profile(customer)
+
+
+@app.post("/insights/timeline", response_model=CustomerTimeline, dependencies=[Depends(require_api_key)])
+def timeline_for_payload(customer: Customer) -> CustomerTimeline:
+    """نمای ۳۶۰ درجه از داده‌ی ارسالی مشتری، بدون نیاز به داده‌ی ذخیره‌شده."""
+    return insights.build_timeline(customer)
+
+
+@app.get(
+    "/integrations/customers/{customer_id}/timeline",
+    response_model=CustomerTimeline,
+    dependencies=[Depends(require_api_key)],
+)
+def timeline_from_integrations(customer_id: str) -> CustomerTimeline:
+    snapshot = integration_store.get_customer_snapshot(customer_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="مشتری در داده‌های همگام‌شده پیدا نشد")
+
+    events = [
+        insights.decision_event(
+            entry.created_at,
+            ACTION_METADATA[Action(entry.action)]["label_fa"],
+            entry.channel,
+            entry.status,
+        )
+        for entry in decision_store.list_decisions(limit=200)
+        if entry.customer_id == customer_id
+    ]
+    events.extend(
+        insights.feedback_event(feedback.sent_at, feedback.opened, feedback.purchased, feedback.channel)
+        for feedback in feedback_store.list_for_customer(customer_id)
+    )
+    return insights.build_timeline(snapshot.customer, extra_decisions=events)
+
+
+@app.get("/demo/insights", response_model=DemoInsights, dependencies=[Depends(require_api_key)])
+def demo_insights() -> DemoInsights:
+    """سگمنت، زمان ارسال و پیشنهاد مکمل برای سناریوهای دمو."""
+    return demo.insights()
 
 
 @app.get("/reports/campaigns", response_model=CampaignReport, dependencies=[Depends(require_api_key)])

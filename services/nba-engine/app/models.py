@@ -47,6 +47,26 @@ class Action(str, Enum):
     DO_NOT_DISTURB = "do_not_disturb"
 
 
+class CustomerSegment(str, Enum):
+    """RFM segment — هم‌ارز قابلیتی که رقبای CRM/باشگاه مشتریان ارائه می‌دهند."""
+
+    CHAMPION = "champion"
+    LOYAL = "loyal"
+    POTENTIAL = "potential"
+    NEW = "new"
+    AT_RISK = "at_risk"
+    HIBERNATING = "hibernating"
+    NEEDS_ATTENTION = "needs_attention"
+
+
+class TimelineEventKind(str, Enum):
+    ORDER = "order"
+    CART = "cart"
+    CONVERSATION = "conversation"
+    DECISION = "decision"
+    FEEDBACK = "feedback"
+
+
 class Order(BaseModel):
     order_id: str
     amount: float = Field(..., ge=0, description="مبلغ سفارش به تومان")
@@ -89,6 +109,9 @@ class Customer(BaseModel):
     # میانگین ارزش سبد فروشگاه، برای مقایسه نسبی سبد این مشتری (اختیاری، پیش‌فرض معقول)
     store_avg_cart_value: float = Field(300000, ge=0)
 
+    # تعداد خرید به‌تفکیک دسته — ورودی پیشنهاد مکمل (cross-sell)
+    purchased_categories: dict[str, int] = Field(default_factory=dict)
+
 
 class Decision(BaseModel):
     customer_id: str
@@ -100,6 +123,65 @@ class Decision(BaseModel):
     confidence: float = Field(..., ge=0, le=1)
     do_not_disturb: bool = False
     signals: dict[str, float] = Field(default_factory=dict)
+
+    # بینش مشتری: سگمنت RFM، زمان ارسال پیشنهادی، پیشنهاد مکمل و سطح وفاداری
+    segment: CustomerSegment = CustomerSegment.NEEDS_ATTENTION
+    segment_label_fa: str = "نیازمند توجه"
+    recommended_send_at: Optional[datetime] = None
+    cross_sell_category: Optional[str] = None
+    loyalty_tier: str = "bronze"
+
+
+class RfmProfile(BaseModel):
+    """پروفایل RFM + تخمین ارزش طول عمر مشتری (CLV)."""
+
+    customer_id: str
+    recency_days: int = Field(..., ge=0)
+    frequency: int = Field(..., ge=0)
+    monetary: float = Field(..., ge=0)
+    r_score: int = Field(..., ge=1, le=5)
+    f_score: int = Field(..., ge=1, le=5)
+    m_score: int = Field(..., ge=1, le=5)
+    average_order_value: float = Field(..., ge=0)
+    segment: CustomerSegment
+    segment_label_fa: str
+    clv_estimate: float = Field(..., ge=0)
+    loyalty_tier: str
+    loyalty_label_fa: str
+    referral_eligible: bool = False
+
+
+class TimelineEvent(BaseModel):
+    occurred_at: datetime
+    kind: TimelineEventKind
+    title_fa: str
+    detail_fa: str
+    channel: Optional[Channel] = None
+
+
+class CustomerTimeline(BaseModel):
+    """نمای ۳۶۰ درجه: سفارش، سبد، مکالمه، تصمیم و بازخورد در یک خط زمانی."""
+
+    customer_id: str
+    name: str
+    segment: CustomerSegment
+    segment_label_fa: str
+    loyalty_tier: str
+    clv_estimate: float
+    events: list[TimelineEvent] = Field(default_factory=list)
+
+
+class DemoInsightItem(BaseModel):
+    customer_id: str
+    name: str
+    next_action: Action
+    rfm: RfmProfile
+    recommended_send_at: Optional[datetime] = None
+    cross_sell_category: Optional[str] = None
+
+
+class DemoInsights(BaseModel):
+    items: list[DemoInsightItem]
 
 
 class CampaignFeedback(BaseModel):

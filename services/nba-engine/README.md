@@ -63,6 +63,10 @@ curl -X POST http://127.0.0.1:8000/decide -H "X-API-Key: dev-key-1" -d '...'
 | `GET /demo/overview` | مشتری‌ها، تصمیم‌ها و شمارش اقدام‌ها برای داشبورد دمو |
 | `POST /demo/customers/{customer_id}/decide` | اجرای موتور و ثبت تصمیم برای یک سناریوی دمو |
 | `POST /demo/simulations` | پیش‌بینی درآمد، هزینه مشوق و سود کمپین دمو با محافظ سودآوری |
+| `POST /insights/segment` | سگمنت RFM، تخمین CLV، سطح وفاداری و آمادگی معرفی برای یک مشتری |
+| `POST /insights/timeline` | نمای ۳۶۰ درجه از داده‌ی ارسالی مشتری (سفارش، سبد، مکالمه) |
+| `GET /integrations/customers/{customer_id}/timeline` | نمای ۳۶۰ درجه از داده‌ی همگام‌شده + تصمیم‌ها و بازخوردهای ذخیره‌شده |
+| `GET /demo/insights` | سگمنت، زمان ارسال و پیشنهاد مکمل برای شش سناریوی دمو |
 | `GET /admin` | داشبورد HTML — لیست تصمیم‌ها + فیلتر وضعیت |
 | `POST /admin/decisions/{id}/approve` | تایید یک تصمیم |
 | `POST /admin/decisions/{id}/reject` | رد یک تصمیم |
@@ -129,5 +133,5 @@ app/
   templates/admin.html # قالب Jinja2 داشبورد
   main.py             # FastAPI app — همه‌ی endpointها
 examples/sample_customers.json  # ۶ پرسونای نمونه مطابق PRD
-tests/                          # ۲۲ تست (موتور، بازخورد، دسته‌ای، احراز هویت، پنل، امتیازدهی تطبیقی)
+tests/                          # ۴۳ تست (موتور، بازخورد، دسته‌ای، احراز هویت، پنل، ingestion، بینش مشتری)
 ```
