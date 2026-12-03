@@ -1,6 +1,7 @@
 """تست بینش مشتری — RFM/CLV، زمان ارسال، cross-sell، سطح وفاداری و نمای ۳۶۰ درجه."""
 
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
@@ -90,16 +91,18 @@ def test_send_time_is_timezone_aware_and_in_social_hours():
     )
 
     send_at = recommend_send_time(customer)
+    local_hour = send_at.astimezone(ZoneInfo("Asia/Tehran")).hour
 
     assert send_at.tzinfo is not None
-    assert 9 <= send_at.hour <= 20
+    assert 9 <= local_hour <= 20
 
 
 def test_send_time_defaults_when_no_interaction_history():
     send_at = recommend_send_time(Customer(customer_id="t_quiet"))
+    local_hour = send_at.astimezone(ZoneInfo("Asia/Tehran")).hour
 
     assert send_at.tzinfo is not None
-    assert 9 <= send_at.hour <= 20
+    assert 9 <= local_hour <= 20
 
 
 def test_timeline_merges_orders_cart_and_conversations_chronologically():

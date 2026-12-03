@@ -4,7 +4,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from app import campaign_simulator, decision_store, demo, feedback_store, insights, integration_store
+from app import (
+    campaign_simulator,
+    decision_store,
+    demo,
+    experiments,
+    feedback_store,
+    identity_store,
+    insights,
+    integration_store,
+    policy,
+)
 from app.admin import router as admin_router
 from app.auth import require_api_key
 from app.catalog import ACTION_METADATA
@@ -12,17 +22,27 @@ from app.db import init_db
 from app.engine import decide
 from app.models import (
     Action,
+    AuditEntry,
+    AuditTrail,
+    BulkReviewRequest,
+    BulkReviewResult,
     CampaignFeedback,
     CampaignReport,
     CampaignSimulation,
     CampaignSimulationRequest,
     ConversationIngest,
+    ChannelRanking,
     Customer,
     CustomerSnapshot,
     CustomerTimeline,
     Decision,
     DemoInsights,
     DemoOverview,
+    IdentityAliasType,
+    IdentityLinkRequest,
+    IdentityMergeRequest,
+    IdentityProfile,
+    IncrementalityReport,
     RfmProfile,
     StorefrontCartIngest,
     StorefrontOrderIngest,
@@ -185,6 +205,89 @@ def timeline_from_integrations(customer_id: str) -> CustomerTimeline:
 def demo_insights() -> DemoInsights:
     """سگمنت، زمان ارسال و پیشنهاد مکمل برای سناریوهای دمو."""
     return demo.insights()
+
+
+@app.post("/insights/channels", response_model=ChannelRanking, dependencies=[Depends(require_api_key)])
+def rank_customer_channels(customer: Customer) -> ChannelRanking:
+    """رتبه‌بندی کانال‌ها بر پایه‌ی رضایت، ترجیح، سابقه‌ی خرید و خستگی تماس."""
+    decision = decide(customer)
+    return policy.rank_channels(customer, decision.recommended_action)
+
+
+@app.get("/reports/incrementality", response_model=IncrementalityReport, dependencies=[Depends(require_api_key)])
+def incrementality_report() -> IncrementalityReport:
+    """تفکیک گروه آزمایش/کنترل — اثر واقعی تصمیم‌ها، نه انتساب خام."""
+    return experiments.build_report()
+
+
+@app.post("/identities/link", response_model=IdentityProfile, dependencies=[Depends(require_api_key)])
+def link_identity(payload: IdentityLinkRequest) -> IdentityProfile:
+    try:
+        return identity_store.link_aliases(payload)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+
+
+@app.get("/identities/resolve", response_model=IdentityProfile, dependencies=[Depends(require_api_key)])
+def resolve_identity(alias_type: IdentityAliasType, value: str) -> IdentityProfile:
+    customer_id = identity_store.resolve(alias_type, value)
+    if customer_id is None:
+        raise HTTPException(status_code=404, detail="هیچ مشتری‌ای با این شناسه پیدا نشد")
+    return identity_store.profile(customer_id)
+
+
+@app.post("/identities/merge", response_model=IdentityProfile, dependencies=[Depends(require_api_key)])
+def merge_identity(payload: IdentityMergeRequest) -> IdentityProfile:
+    try:
+        return identity_store.merge(payload.primary_customer_id, payload.secondary_customer_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.get("/identities/{customer_id}", response_model=IdentityProfile, dependencies=[Depends(require_api_key)])
+def identity_profile(customer_id: str) -> IdentityProfile:
+    return identity_store.profile(customer_id)
+
+
+@app.get("/reports/audit", response_model=AuditTrail, dependencies=[Depends(require_api_key)])
+def audit_trail(limit: int = 200) -> AuditTrail:
+    """سابقه‌ی تصمیم‌ها با نسخه‌ی قوانین، گروه آزمایش و اطلاعات بازبینی."""
+    entries = decision_store.list_decisions(limit=limit)
+    return AuditTrail(
+        entries=[
+            AuditEntry(
+                decision_id=entry.id,
+                customer_id=entry.customer_id,
+                action=entry.action,
+                channel=entry.channel,
+                status=entry.status,
+                confidence=entry.confidence,
+                rule_version=entry.rule_version,
+                experiment_arm=entry.experiment_arm,
+                created_at=entry.created_at,
+                reviewed_at=entry.reviewed_at,
+                reviewed_by=entry.reviewed_by,
+                reason_code=entry.reason_code,
+            )
+            for entry in entries
+        ]
+    )
+
+
+@app.post("/admin/decisions/bulk", response_model=BulkReviewResult, dependencies=[Depends(require_api_key)])
+def bulk_review(payload: BulkReviewRequest) -> BulkReviewResult:
+    try:
+        updated, skipped = decision_store.bulk_set_status(
+            payload.decision_ids,
+            payload.action,
+            payload.reviewer,
+            payload.reason_code,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return BulkReviewResult(updated=updated, skipped=skipped)
 
 
 @app.get("/reports/campaigns", response_model=CampaignReport, dependencies=[Depends(require_api_key)])

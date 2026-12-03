@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
+from app import policy
 from app.models import (
     CartStatus,
     Channel,
@@ -165,22 +166,23 @@ def rfm_profile(customer: Customer) -> RfmProfile:
 
 
 def recommend_send_time(customer: Customer) -> datetime:
-    """ساعت تعامل واقعی مشتری را پیدا و به نزدیک‌ترین بازه‌ی مجاز منتقل می‌کند."""
-    observed: list[int] = [
-        conversation.occurred_at.astimezone(timezone.utc).hour
+    """ساعت تعامل واقعی مشتری را (به وقت محلی خودش) پیدا و در پنجره‌ی مجاز برمی‌گرداند."""
+    local_observations = [
+        policy.local_time(customer, conversation.occurred_at).hour
         for conversation in customer.recent_conversations
     ]
     if customer.cart.updated_at:
-        observed.append(customer.cart.updated_at.astimezone(timezone.utc).hour)
+        local_observations.append(policy.local_time(customer, customer.cart.updated_at).hour)
 
-    hour = Counter(observed).most_common(1)[0][0] if observed else _DEFAULT_SEND_HOUR
+    hour = Counter(local_observations).most_common(1)[0][0] if local_observations else _DEFAULT_SEND_HOUR
     hour = max(_MIN_SEND_HOUR, min(_MAX_SEND_HOUR, hour))
 
-    now = _now()
-    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
-    if target <= now:
+    now_local = policy.local_time(customer)
+    target = now_local.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if target <= now_local:
         target += timedelta(days=1)
-    return target
+
+    return policy.next_send_window(customer, target)
 
 
 def recommend_cross_sell(customer: Customer) -> str | None:

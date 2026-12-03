@@ -38,6 +38,21 @@ MessageFlow، Letstamp، Braze، Klaviyo، Insider، Voyado، Replenit).
 | ۴ | **نمای ۳۶۰ درجه‌ی مشتری** | CDPهای Klaviyo و Insider | `app/insights.py::build_timeline` + `POST /insights/timeline` و `GET /integrations/customers/{id}/timeline` |
 | ۵ | **سطح وفاداری و آمادگی معرفی دوستان** | باشگاه‌های مشتریان ایرانی، Loyoly | `RfmProfile.loyalty_tier` و `referral_eligible` |
 
+## پنج ارتقای بعدی بر پایه‌ی پلتفرم‌های بین‌المللی
+
+| # | شکاف | الگوی بین‌المللی | پیاده‌سازی در نبض |
+|---|---|---|---|
+| ۱ | اثر واقعی در برابر انتساب خام | گروه کنترل Optimove و اندازه‌گیری افزایش | `app/experiments.py`، `GET /reports/incrementality`، `NBA_HOLDOUT_RATE` |
+| ۲ | سقف فرکانس و رضایت به‌تفکیک کانال | Braze و Adobe Journey Optimizer | `app/policy.py::evaluate_contact` با سقف هر کانال و ساعت سکوت محلی |
+| ۳ | انتخاب کانال به‌جای ترجیح ثابت | AI Decisioning در Braze/Voyado | `app/policy.py::rank_channels` + `POST /insights/channels`، ساعت محلی با `zoneinfo` |
+| ۴ | محافظ حاشیه‌ی سود در لحظه‌ی تصمیم | تصمیم‌گیری سودآور Replenit/Voyado | `app/guardrails.py` داخل `decide()` با زنجیره‌ی تنزل و بودجه‌ی ماهانه |
+| ۵ | هویت یکپارچه در چند کانال | CDP جاسازی‌شده‌ی Klaviyo و Insider | `app/identity_store.py`، `/identities/link|resolve|merge` |
+| + | حاکمیت و بازتولیدپذیری تصمیم | سابقه‌ی حسابرسی پلتفرم‌های سازمانی | `rule_version`، `experiment_arm`، بازبینی گروهی و `GET /reports/audit` |
+
+نکته‌ی پیاده‌سازی: تخصیص گروه آزمایش پایدار و بر پایه‌ی هش `customer_id` است تا یک
+مشتری بین تصمیم‌ها جابه‌جا نشود؛ لایه‌ی ارسال باید `experiment_arm=control` را
+ارسال نکند. گزارش افزایش تا رسیدن هر گروه به ۲۰ مشتری «معنادار» علامت نمی‌خورد.
+
 ## چه چیزی عمداً اضافه نشد
 
 - **کمپین‌ساز و ابزار ارسال پیام:** نبض لایه‌ی تصمیم است؛ رقبایی که این را دارند،
