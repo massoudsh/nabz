@@ -86,6 +86,13 @@
     .approve { background: var(--green-soft); color: var(--green); }.approve:hover { background: rgba(126,215,173,.23); }
     .reject { background: var(--red-soft); color: var(--red); }.reject:hover { background: rgba(242,141,141,.23); }
     .empty { padding: 72px 25px; text-align: center; }.empty-icon { display: grid; place-items: center; width: 45px; height: 45px; margin: 0 auto 13px; border: 1px solid var(--border); border-radius: 15px; color: var(--accent); font-weight: 800; }.empty h2 { margin: 0 0 5px; font-size: 1rem; }.empty p { max-width: 380px; color: var(--muted); font-size: .8rem; margin: 0 auto; }
+    .bulk-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,.02); }
+    .bulk-bar label { display: grid; gap: 4px; color: var(--subtle); font-size: .66rem; }
+    .bulk-bar input { min-width: 150px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: .72rem; }
+    .bulk-result { color: var(--muted); font-size: .68rem; }
+    .pick { accent-color: var(--accent); }
+    .identity { align-items: center; gap: 9px; }
+    .tag.arm-control { border-color: rgba(241,207,121,.45); color: var(--yellow); }
     @media (max-width: 900px) { .metrics { grid-template-columns: repeat(2, 1fr); }.decision { grid-template-columns: 1fr auto; }.message { grid-column: 1 / -1; grid-row: 2; }.tags { grid-column: 1; grid-row: 3; flex-direction: row; align-items: center; }.actions { grid-column: 2; grid-row: 3; } }
     @media (max-width: 640px) { .shell { width: min(100% - 28px, 560px); }.top-meta > span { display: none; }.topbar-inner { min-height: 66px; }.hero { align-items: flex-start; flex-direction: column; margin-bottom: 25px; }.metrics { gap: 9px; margin-bottom: 22px; }.metric { min-height: 98px; padding: 14px; }.metric-value { font-size: 1.45rem; }.panel-top { align-items: flex-start; flex-direction: column; }.decision { gap: 12px; padding: 15px 8px; }.tags { flex-wrap: wrap; }.message { font-size: .76rem; }.total { padding: 7px 10px; } }
   </style>
@@ -121,13 +128,21 @@
         </nav>
       </div>
 
+      <form class="bulk-bar" id="bulk-form">
+        <label>بازبین<input id="bulk-reviewer" placeholder="نام شما" /></label>
+        <label>کد دلیل<input id="bulk-reason" placeholder="مثلاً campaign_q4" /></label>
+        <button class="action approve" type="button" onclick="bulkReview('approve')">تایید گروهی</button>
+        <button class="action reject" type="button" onclick="bulkReview('reject')">رد گروهی</button>
+        <span id="bulk-result" class="bulk-result"></span>
+      </form>
+
       {% if decisions %}
       <div class="decisions">
         {% for d in decisions %}
         <article class="decision">
-          <div class="identity"><div class="avatar">{{ d.customer_id[0]|upper }}</div><div><span class="customer-id">{{ d.customer_id }}</span><time class="time" datetime="{{ d.created_at.isoformat() }}">{{ d.created_at.strftime('%Y/%m/%d · %H:%M') }}</time></div></div>
+          <div class="identity">{% if d.status == 'pending' %}<input class="pick" type="checkbox" name="decision_id" value="{{ d.id }}" aria-label="انتخاب تصمیم {{ d.customer_id }}" />{% endif %}<div class="avatar">{{ d.customer_id[0]|upper }}</div><div><span class="customer-id">{{ d.customer_id }}</span><time class="time" datetime="{{ d.created_at.isoformat() }}">{{ d.created_at.strftime('%Y/%m/%d · %H:%M') }}</time></div></div>
           <div class="message">{{ d.message_fa }}</div>
-          <div class="tags"><span class="tag action">{{ d.action }}</span><span class="tag">{{ d.channel }} · اطمینان {{ '%.0f'|format(d.confidence * 100) }}٪</span><span class="status {{ d.status }}">{{ {'pending': 'در انتظار', 'approved': 'تایید شده', 'rejected': 'رد شده'}[d.status] }}</span></div>
+          <div class="tags"><span class="tag action">{{ d.action }}</span><span class="tag">{{ d.channel }} · اطمینان {{ '%.0f'|format(d.confidence * 100) }}٪</span><span class="tag">قوانین v{{ d.rule_version }}</span>{% if d.experiment_arm == 'control' %}<span class="tag arm-control">گروه کنترل · ارسال نشد</span>{% endif %}{% if d.reason_code %}<span class="tag">دلیل: {{ d.reason_code }}</span>{% endif %}<span class="status {{ d.status }}">{{ {'pending': 'در انتظار', 'approved': 'تایید شده', 'rejected': 'رد شده'}[d.status] }}</span></div>
           {% if d.status == 'pending' %}
           <div class="actions"><form method="post" action="/admin/decisions/{{ d.id }}/approve?api_key={{ api_key }}"><button class="action approve" type="submit">تایید</button></form><form method="post" action="/admin/decisions/{{ d.id }}/reject?api_key={{ api_key }}"><button class="action reject" type="submit">رد</button></form></div>
           {% else %}<div></div>{% endif %}
@@ -139,5 +154,24 @@
       {% endif %}
     </section>
   </main>
+  <script>
+    async function bulkReview(action) {
+      const ids = Array.from(document.querySelectorAll('.pick:checked')).map((box) => box.value);
+      const result = document.getElementById('bulk-result');
+      if (!ids.length) { result.textContent = 'ابتدا دست‌کم یک تصمیم را انتخاب کنید.'; return; }
+      const response = await fetch('/admin/decisions/bulk?api_key={{ api_key }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          decision_ids: ids,
+          action,
+          reviewer: document.getElementById('bulk-reviewer').value,
+          reason_code: document.getElementById('bulk-reason').value,
+        }),
+      });
+      result.textContent = response.ok ? 'به‌روزرسانی شد.' : 'خطا در به‌روزرسانی.';
+      if (response.ok) { window.location.reload(); }
+    }
+  </script>
 </body>
 </html>

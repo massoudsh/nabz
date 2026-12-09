@@ -63,6 +63,18 @@ curl -X POST http://127.0.0.1:8000/decide -H "X-API-Key: dev-key-1" -d '...'
 | `GET /demo/overview` | مشتری‌ها، تصمیم‌ها و شمارش اقدام‌ها برای داشبورد دمو |
 | `POST /demo/customers/{customer_id}/decide` | اجرای موتور و ثبت تصمیم برای یک سناریوی دمو |
 | `POST /demo/simulations` | پیش‌بینی درآمد، هزینه مشوق و سود کمپین دمو با محافظ سودآوری |
+| `POST /insights/segment` | سگمنت RFM، تخمین CLV، سطح وفاداری و آمادگی معرفی برای یک مشتری |
+| `POST /insights/timeline` | نمای ۳۶۰ درجه از داده‌ی ارسالی مشتری (سفارش، سبد، مکالمه) |
+| `GET /integrations/customers/{customer_id}/timeline` | نمای ۳۶۰ درجه از داده‌ی همگام‌شده + تصمیم‌ها و بازخوردهای ذخیره‌شده |
+| `GET /demo/insights` | سگمنت، زمان ارسال و پیشنهاد مکمل برای شش سناریوی دمو |
+| `POST /insights/channels` | رتبه‌بندی کانال‌ها بر پایه‌ی رضایت، ترجیح، سابقه و خستگی تماس |
+| `GET /reports/incrementality` | نرخ خرید گروه آزمایش/کنترل، افزایش مطلق و نسبی و معناداری |
+| `POST /identities/link` | اتصال شماره تلفن/اینستاگرام/ایمیل به یک مشتری |
+| `GET /identities/resolve` | یافتن مشتری با یکی از شناسه‌ها |
+| `POST /identities/merge` | ادغام کامل تاریخچه‌ی دو مشتری |
+| `GET /identities/{customer_id}` | شناسه‌های متصل و مشتریان ادغام‌شده |
+| `GET /reports/audit` | سابقه‌ی تصمیم‌ها با نسخه‌ی قوانین، گروه آزمایش و بازبینی |
+| `POST /admin/decisions/bulk` | تایید/رد گروهی با بازبین و کد دلیل |
 | `GET /admin` | داشبورد HTML — لیست تصمیم‌ها + فیلتر وضعیت |
 | `POST /admin/decisions/{id}/approve` | تایید یک تصمیم |
 | `POST /admin/decisions/{id}/reject` | رد یک تصمیم |
@@ -99,6 +111,20 @@ curl -X POST http://127.0.0.1:8000/decide/batch \
   -d '[{"customer_id":"c1"}, {"customer_id":"c2"}]'
 ```
 
+## سیاست تماس، محافظ سود و اندازه‌گیری
+
+- **سیاست تماس (`policy.py`)**: رضایت هر کانال، سقف پیام هفتگی هر کانال، و ساعت سکوت
+  به وقت محلی مشتری (`Customer.timezone`). کانال در لحظه رتبه‌بندی می‌شود (ترجیح +
+  نرخ خرید تاریخی + خستگی تماس)، نه از یک تنظیم ثابت.
+- **محافظ سود (`guardrails.py`)**: هر تصمیم با اقتصاد فروشگاه سنجیده می‌شود؛ اقدام
+  زیان‌ده در زنجیره‌ی تنزل (تخفیف → کش‌بک → یادآوری) جایگزین می‌شود و سقف ماهانه‌ی
+  مشوق (`monthly_budget`) رعایت می‌شود.
+- **اندازه‌گیری (`experiments.py`)**: با `NBA_HOLDOUT_RATE` درصدی از مشتریان در گروه
+  کنترل می‌مانند و پیامی نمی‌گیرند؛ `GET /reports/incrementality` افزایش واقعی را
+  جدا از انتساب خام گزارش می‌کند.
+- **حاکمیت**: هر تصمیم با `rule_version`، `experiment_arm` و هزینه‌ی مشوق ذخیره
+  می‌شود؛ بازبینی گروهی با نام بازبین و کد دلیل در `GET /reports/audit` قابل ردیابی است.
+
 ## بازخورد و امتیازدهی تطبیقی (فاز ۲)
 
 نتیجه‌ی واقعی یک اقدام پیشنهادی (باز شد؟ خرید شد؟) با `POST /feedback` ثبت می‌شود
@@ -123,11 +149,15 @@ app/
   db.py                # اتصال SQLAlchemy (Postgres/SQLite بر اساس DATABASE_URL)
   feedback_store.py   # جدول CampaignHistory (پایدار)
   integration_store.py # ذخیره رویدادهای کانال/فروشگاه‌ساز و ساخت Customer snapshot
-  decision_store.py   # لاگ تصمیم‌ها برای پنل مدیریتی (approve/reject)
+  decision_store.py   # لاگ تصمیم‌ها، نسخه‌ی قوانین، گروه آزمایش و بازبینی
+  policy.py           # رضایت و سقف هر کانال، ساعت سکوت محلی و رتبه‌بندی کانال
+  guardrails.py       # محافظ سود و بودجه‌ی مشوق در لحظه‌ی تصمیم
+  experiments.py      # گروه آزمایش/کنترل و گزارش افزایش واقعی
+  identity_store.py   # شناسه‌های چندگانه، resolve و ادغام هویت
   auth.py             # احراز هویت API key
   admin.py             # روتر پنل مدیریتی (/admin)
   templates/admin.html # قالب Jinja2 داشبورد
   main.py             # FastAPI app — همه‌ی endpointها
 examples/sample_customers.json  # ۶ پرسونای نمونه مطابق PRD
-tests/                          # ۲۲ تست (موتور، بازخورد، دسته‌ای، احراز هویت، پنل، امتیازدهی تطبیقی)
+tests/                          # ۶۴ تست (موتور، بازخورد، پنل، ingestion، بینش، سیاست/محافظ، آزمایش/هویت/حاکمیت)
 ```

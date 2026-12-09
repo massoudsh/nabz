@@ -78,6 +78,51 @@ def purchase_rate_for_action(action: Action, min_samples: int = 3) -> float | No
     return sum(1 for r in rows if r.purchased) / len(rows)
 
 
+def purchase_rate_for_action_channel(
+    action: Action,
+    channel: Channel,
+    min_samples: int = 5,
+) -> float | None:
+    """نرخ خرید به‌تفکیک (اقدام، کانال) — پایه‌ی انتخاب کانال در `policy.rank_channels`."""
+    with SessionLocal() as session:
+        rows = (
+            session.query(CampaignHistoryRecord)
+            .filter(
+                CampaignHistoryRecord.action == action.value,
+                CampaignHistoryRecord.channel == channel.value,
+            )
+            .all()
+        )
+    if len(rows) < min_samples:
+        return None
+    return sum(1 for row in rows if row.purchased) / len(rows)
+
+
+def purchased_customer_ids() -> set[str]:
+    """مشتریانی که دست‌کم یک خرید منتسب به بازخورد داشته‌اند — پایه‌ی گزارش افزایش."""
+    with SessionLocal() as session:
+        rows = (
+            session.query(CampaignHistoryRecord)
+            .filter(CampaignHistoryRecord.purchased.is_(True))
+            .all()
+        )
+    return {row.customer_id for row in rows}
+
+
+def reattribute_customer(from_customer_id: str, to_customer_id: str) -> int:
+    """انتقال بازخوردها پس از ادغام هویت."""
+    with SessionLocal() as session:
+        rows = (
+            session.query(CampaignHistoryRecord)
+            .filter(CampaignHistoryRecord.customer_id == from_customer_id)
+            .all()
+        )
+        for row in rows:
+            row.customer_id = to_customer_id
+        session.commit()
+    return len(rows)
+
+
 def summary() -> dict[str, int | float]:
     with SessionLocal() as session:
         rows = session.query(CampaignHistoryRecord).all()

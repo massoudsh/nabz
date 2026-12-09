@@ -7,8 +7,17 @@ __pycache__/
 .pytest_cache/
 *.db
 node_modules/
+.next/
+.env
+.env.local
 .DS_Store
 *.log
 .noqte/
 .whisper-cache/
+<<<<<<< HEAD
 .next/
+=======
+
+# TypeScript incremental build output
+tsconfig.tsbuildinfo
+>>>>>>> 421561c6687793e9cb8bbe4fcd2d1c967964f296
