@@ -5,7 +5,6 @@ from app.engine import decide
 from app.guardrails import basket_value as _basket_value
 from app.guardrails import economics as _economics
 from app.models import (
-    Action,
     CampaignSimulation,
     CampaignSimulationItem,
     CampaignSimulationRequest,

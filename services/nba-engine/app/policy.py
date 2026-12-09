@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app import feedback_store
+from app import clock, feedback_store
 from app.models import (
     Channel,
     ChannelRanking,
@@ -39,10 +39,6 @@ def channel_label(channel: Channel) -> str:
     return CHANNEL_LABELS[channel]
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def resolve_timezone(customer: Customer) -> ZoneInfo:
     try:
         return ZoneInfo(customer.timezone)
@@ -52,7 +48,7 @@ def resolve_timezone(customer: Customer) -> ZoneInfo:
 
 def local_time(customer: Customer, at: datetime | None = None) -> datetime:
     """زمان لحظه به وقت محلی مشتری؛ ورودی UTC یا naive را می‌پذیرد."""
-    moment = at or _now()
+    moment = at or clock.now()
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(resolve_timezone(customer))
@@ -73,7 +69,7 @@ def in_quiet_hours(customer: Customer, at: datetime | None = None) -> bool:
 
 def next_send_window(customer: Customer, at: datetime | None = None) -> datetime:
     """نخستین لحظه‌ی مجاز برای ارسال، به UTC (پایان ساعت سکوت در صورت نیاز)."""
-    moment = at or _now()
+    moment = at or clock.now()
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     moment = moment.astimezone(timezone.utc)
@@ -105,7 +101,7 @@ def _channel_cap_remaining(customer: Customer, channel: Channel) -> int | None:
 def evaluate_contact(customer: Customer, channel: Channel, at: datetime | None = None) -> PolicyOutcome:
     """آیا در این لحظه می‌توان از این کانال پیام داد؟"""
     checks: list[str] = []
-    moment = at or _now()
+    moment = at or clock.now()
 
     if customer.opted_out:
         return PolicyOutcome(allowed=False, blocked_by="opt_out", checks=["مشتری درخواست عدم تماس داده است"])

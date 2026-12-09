@@ -53,10 +53,6 @@ _MAX_SEND_HOUR = 20
 _DEFAULT_SEND_HOUR = 11
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _recency_score(days: int) -> int:
     if days <= 7:
         return 5
