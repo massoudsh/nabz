@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from statistics import mean
 
 from app import clock, feedback_store, guardrails as guardrail_module, policy
@@ -24,7 +25,29 @@ from app.models import (
 )
 
 # نسخه‌ی قوانین — همراه هر تصمیم ذخیره می‌شود تا بتوان آن را بازتولید کرد.
-RULE_VERSION = "2"
+RULE_VERSION = "3"
+# Pilot window informed by randomized cart-retargeting experiments (see ENGINE-EVIDENCE.md).
+_CART_DELAY = timedelta(hours=24)
+_CART_EXPIRY = timedelta(hours=72)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
+def _cart_time(customer: Customer, at: datetime) -> datetime | None:
+    updated = customer.cart.updated_at
+    if customer.cart.status != CartStatus.ABANDONED or updated is None:
+        return None
+    updated = _as_utc(updated)
+    if updated > at or at - updated > _CART_EXPIRY:
+        return None
+    # Orders have date-only precision; only a strictly later local date proves sequence.
+    cart_date = policy.local_time(customer, updated).date()
+    current_date = policy.local_time(customer, at).date()
+    if any(cart_date < order.ordered_at <= current_date for order in customer.orders):
+        return None
+    return updated
 
 # حداکثر میزان جابه‌جایی confidence بر اساس بازخورد واقعی (فاز ۲، issue #5).
 _ADAPTIVE_ADJUSTMENT_CAP = 0.15
@@ -42,10 +65,12 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, value))
 
 
-def compute_signals(customer: Customer) -> dict[str, float]:
+def compute_signals(customer: Customer, at: datetime | None = None) -> dict[str, float]:
     """محاسبه‌ی امتیاز هر سیگنال بین ۰ و ۱ — docs/ARCHITECTURE.md بخش ۳."""
 
-    orders = sorted(customer.orders, key=lambda o: o.ordered_at)
+    at = at or clock.now()
+    local_date = policy.local_time(customer, at).date()
+    orders = sorted((o for o in customer.orders if o.ordered_at <= local_date), key=lambda o: o.ordered_at)
 
     frequency_score = _clamp(len(orders) / 8.0)
 
@@ -57,7 +82,7 @@ def compute_signals(customer: Customer) -> dict[str, float]:
     if not orders:
         churn_risk = 0.4
     else:
-        days_since_last = (clock.today() - orders[-1].ordered_at).days
+        days_since_last = (local_date - orders[-1].ordered_at).days
         if len(orders) >= 2:
             gaps = [
                 (orders[i + 1].ordered_at - orders[i].ordered_at).days
@@ -69,7 +94,8 @@ def compute_signals(customer: Customer) -> dict[str, float]:
         churn_risk = _clamp(days_since_last / (avg_gap * 1.5))
 
     history = list(customer.past_cart_abandon_stage_history)
-    if customer.cart.status == CartStatus.ABANDONED:
+    cart_time = _cart_time(customer, at)
+    if cart_time is not None:
         history = history + [customer.cart.abandon_stage]
     if history:
         shipping_sensitivity = sum(
@@ -78,12 +104,8 @@ def compute_signals(customer: Customer) -> dict[str, float]:
     else:
         shipping_sensitivity = 0.3
 
-    if customer.cart.status == CartStatus.ABANDONED:
-        if customer.cart.updated_at:
-            hours_since = (clock.now() - customer.cart.updated_at).total_seconds() / 3600
-        else:
-            hours_since = 24
-        recency_component = _clamp(1 - hours_since / 72)
+    if cart_time is not None:
+        recency_component = _clamp(1 - (at - cart_time) / _CART_EXPIRY)
         value_component = _clamp(
             customer.cart.items_value / max(customer.store_avg_cart_value * 2, 1)
         )
@@ -93,9 +115,12 @@ def compute_signals(customer: Customer) -> dict[str, float]:
 
     conversation_intent_signal = 0.0
     for conv in customer.recent_conversations:
-        hours_since = (clock.now() - conv.occurred_at).total_seconds() / 3600
+        occurred = _as_utc(conv.occurred_at)
+        hours_since = (at - occurred).total_seconds() / 3600
+        if orders and orders[-1].ordered_at > policy.local_time(customer, occurred).date():
+            continue
         if conv.intent in (ConversationIntent.PRICE_QUESTION, ConversationIntent.INTEREST):
-            if hours_since <= 48:
+            if 0 <= hours_since < 48:
                 conversation_intent_signal = max(
                     conversation_intent_signal, _clamp(1 - hours_since / 48)
                 )
@@ -114,103 +139,107 @@ def compute_signals(customer: Customer) -> dict[str, float]:
 
 
 def _select_action(
-    customer: Customer, signals: dict[str, float]
-) -> tuple[Action, float, list[str], str | None]:
-    """قوانین اولویت‌دار — خروجی: اقدام، اطمینان پایه، دلایل، نوع عدم تماس."""
+    customer: Customer, signals: dict[str, float], cart_time: datetime | None
+) -> tuple[Action, float, list[str]]:
+    """قوانین اولویت‌دار — خروجی: اقدام، اطمینان پایه، دلایل."""
     reasoning: list[str] = []
 
     # قانون ۱: opt-out یا اتمام سقف فرکانس
     if customer.opted_out:
         reasoning.append("مشتری درخواست عدم تماس داده (opted_out=true)")
-        return Action.DO_NOT_DISTURB, 1.0, reasoning, "opt_out"
+        return Action.DO_NOT_DISTURB, 1.0, reasoning
     if signals["contact_budget_remaining"] <= 0:
         reasoning.append(
             f"سقف پیام هفتگی پر شده ({customer.messages_sent_last_7_days}/{customer.max_messages_per_week})"
         )
-        return Action.DO_NOT_DISTURB, 0.9, reasoning, "weekly_cap"
+        return Action.DO_NOT_DISTURB, 0.9, reasoning
 
     # قانون ۲: ریسک ریزش بالا
     if signals["churn_risk"] >= 0.7:
         reasoning.append(f"ریسک ریزش بالا (churn_risk={signals['churn_risk']})")
-        return Action.WIN_BACK, 0.6 + 0.4 * signals["churn_risk"], reasoning, None
+        return Action.WIN_BACK, 0.6 + 0.4 * signals["churn_risk"], reasoning
 
     # قانون ۳: سبد رهاشده در مرحله پرداخت با ارزش بالا → BNPL
     if (
-        customer.cart.status == CartStatus.ABANDONED
+        cart_time is not None
         and customer.cart.abandon_stage == AbandonStage.PAYMENT_PAGE
         and customer.cart.items_value > customer.store_avg_cart_value
     ):
         reasoning.append("سبد در مرحله پرداخت رها شده و ارزش آن بالاتر از میانگین فروشگاه است")
-        return Action.BNPL_OFFER, 0.55 + 0.4 * signals["cart_urgency"], reasoning, None
+        return Action.BNPL_OFFER, 0.55 + 0.4 * signals["cart_urgency"], reasoning
 
     # قانون ۴: سبد رهاشده هنگام دیدن هزینه ارسال + حساسیت بالا
     if (
-        customer.cart.status == CartStatus.ABANDONED
+        cart_time is not None
         and customer.cart.abandon_stage == AbandonStage.SHIPPING_COST_SEEN
         and signals["shipping_sensitivity"] >= 0.5
     ):
         reasoning.append(
             f"سبد هنگام دیدن هزینه ارسال رها شده و حساسیت به ارسال بالاست ({signals['shipping_sensitivity']})"
         )
-        return Action.FREE_SHIPPING, 0.5 + 0.4 * signals["shipping_sensitivity"], reasoning, None
+        return Action.FREE_SHIPPING, 0.5 + 0.4 * signals["shipping_sensitivity"], reasoning
 
     # قانون ۵: مشتری وفادار بدون نیاز به تخفیف
     if signals["discount_sensitivity"] <= 0.15 and signals["frequency_score"] >= 0.5:
         reasoning.append(
             f"سابقه‌ی خرید بدون تخفیف (discount_sensitivity={signals['discount_sensitivity']}) و خرید مکرر"
         )
-        return Action.VIP_NO_DISCOUNT, 0.5 + 0.4 * signals["frequency_score"], reasoning, None
+        return Action.VIP_NO_DISCOUNT, 0.5 + 0.4 * signals["frequency_score"], reasoning
 
     # قانون ۶: سوال قیمت اخیر بدون خرید
     if signals["conversation_intent_signal"] > 0:
         reasoning.append("سوال قیمت/علاقه در مکالمه اخیر بدون خرید بعدی")
-        return Action.DISCOUNT_PERCENT, 0.5 + 0.4 * signals["conversation_intent_signal"], reasoning, None
+        return Action.DISCOUNT_PERCENT, 0.5 + 0.4 * signals["conversation_intent_signal"], reasoning
 
     # قانون ۷: خرید مکرر با حساسیت متوسط به تخفیف → کش‌بک
     if signals["frequency_score"] >= 0.6 and 0.15 < signals["discount_sensitivity"] < 0.6:
         reasoning.append("مشتری تکرارشونده با حساسیت متوسط به تخفیف")
-        return Action.CASHBACK, 0.5 + 0.3 * signals["frequency_score"], reasoning, None
+        return Action.CASHBACK, 0.5 + 0.3 * signals["frequency_score"], reasoning
 
     # قانون ۸: سبد فعال با چند دسته مرتبط
     if customer.cart.status == CartStatus.ACTIVE and customer.cart.distinct_categories >= 2:
         reasoning.append("سبد فعال شامل چند دسته‌ی مرتبط است")
-        return Action.BUNDLE_OFFER, 0.55, reasoning, None
+        return Action.BUNDLE_OFFER, 0.55, reasoning
 
     # پیش‌فرض: یادآوری ساده
+    if customer.cart.status == CartStatus.ABANDONED and cart_time is None:
+        return Action.DO_NOT_DISTURB, 0.9, ["زمان سبد معتبر نیست یا پس از آن خرید ثبت شده است"]
     reasoning.append("هیچ سیگنال قوی‌ای یافت نشد؛ یادآوری ساده مناسب‌ترین گزینه است")
-    return Action.REMINDER, 0.4, reasoning, None
+    return Action.REMINDER, 0.4, reasoning
 
 
 def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) -> Decision:
     """اجرای قوانین اولویت‌دار + سیاست تماس + محافظ سودآوری."""
     config = guardrail_config or customer.guardrails or GuardrailConfig()
-    signals = compute_signals(customer)
-    action, confidence, reasoning, dnd_kind = _select_action(customer, signals)
+    at = clock.now()
+    cart_time = _cart_time(customer, at)
+    signals = compute_signals(customer, at)
+    action, confidence, reasoning = _select_action(customer, signals, cart_time)
+    cart_driven = cart_time is not None and action in (Action.REMINDER, Action.FREE_SHIPPING, Action.BNPL_OFFER)
 
     profile = rfm_profile(customer)
     cross_sell = recommend_cross_sell(customer)
 
-    ranking = policy.rank_channels(customer, action)
+    ranking = policy.rank_channels(customer, action, at)
     allowed_channels = [item for item in ranking.recommendations if item.allowed]
 
     if action != Action.DO_NOT_DISTURB:
         if not allowed_channels:
             reasoning.append("هیچ کانالی برای این مشتری مجاز نیست (رضایت یا سقف فرکانس)")
             action = Action.DO_NOT_DISTURB
-            dnd_kind = "no_channel"
             confidence = 0.9
             channel = customer.preferred_channel
         else:
-            channel = ranking.recommended_channel
+            channel = allowed_channels[0].channel
             if channel != customer.preferred_channel:
-                selected = next(item for item in allowed_channels if item.channel == channel)
+                selected = allowed_channels[0]
                 reasoning.append(
                     f"کانال {policy.channel_label(channel)} به‌جای ترجیح اولیه انتخاب شد ({selected.reason_fa})"
                 )
     else:
         channel = customer.preferred_channel
 
-    policy_outcome = policy.evaluate_contact(customer, channel)
+    policy_outcome = policy.evaluate_contact(customer, channel, at)
     if policy_outcome.deferred_until:
         reasoning.append(policy_outcome.checks[-1])
 
@@ -225,7 +254,7 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
         confidence = _clamp(confidence + adjustment)
 
         adjusted_action, guardrail_outcome = guardrail_module.apply_guardrail(
-            customer, action, confidence, config
+            customer, action, config
         )
         if guardrail_outcome.downgraded:
             reasoning.append(guardrail_outcome.reason_fa)
@@ -237,13 +266,24 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
             final_action=Action.DO_NOT_DISTURB,
         )
 
-    send_at = policy_outcome.deferred_until or recommend_send_time(customer)
+    send_at = None
+    if action != Action.DO_NOT_DISTURB:
+        if cart_driven and cart_time is not None:
+            send_at = policy.next_send_window(customer, max(at, cart_time + _CART_DELAY))
+            if send_at > cart_time + _CART_EXPIRY:
+                reasoning.append("پایان ساعت سکوت خارج از پنجره پیگیری سبد است")
+                action = Action.DO_NOT_DISTURB
+                policy_outcome = policy_outcome.model_copy(update={"allowed": False, "blocked_by": "cart_window", "deferred_until": None})
+                guardrail_outcome = GuardrailOutcome(
+                    applied=True, original_action=guardrail_outcome.original_action, final_action=action,
+                )
+                send_at = None
+            elif at < cart_time + _CART_DELAY:
+                reasoning.append("پیگیری سبد تا ۲۴ ساعت پس از رهاشدن به تعویق افتاد")
+        else:
+            send_at = policy_outcome.deferred_until or recommend_send_time(customer)
 
-    if dnd_kind == "opt_out" or dnd_kind == "weekly_cap":
-        do_not_disturb = True
-    else:
-        do_not_disturb = action == Action.DO_NOT_DISTURB
-
+    do_not_disturb = action == Action.DO_NOT_DISTURB
     message = "" if action == Action.DO_NOT_DISTURB else render_message(action, channel, customer.name)
 
     return Decision(

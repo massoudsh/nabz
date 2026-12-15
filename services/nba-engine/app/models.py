@@ -109,7 +109,7 @@ class GuardrailOutcome(BaseModel):
     final_action: Optional[Action] = None
     downgraded: bool = False
     reason_fa: str = ""
-    expected_profit: float = 0
+    expected_profit: float = Field(0, description="Legacy name: contribution per redeemed order, not a forecast")
     incentive_cost: float = 0
     budget_remaining: Optional[float] = None
 
@@ -172,7 +172,7 @@ class Decision(BaseModel):
     urgency: str  # low | medium | high
     message_fa: str
     reasoning: list[str]
-    confidence: float = Field(..., ge=0, le=1)
+    confidence: float = Field(..., ge=0, le=1, description="Rule-fit score, not a calibrated purchase probability")
     do_not_disturb: bool = False
     signals: dict[str, float] = Field(default_factory=dict)
 
@@ -320,6 +320,8 @@ class DemoOverview(BaseModel):
 
 
 class CampaignSimulationRequest(BaseModel):
+    purchase_rate: float = Field(0.05, ge=0, le=1, description="Hypothetical treated conversion rate")
+    baseline_rate: float = Field(0.01, ge=0, le=1, description="Hypothetical no-contact conversion rate")
     customer_ids: list[str] = Field(min_length=1)
     gross_margin_rate: float = Field(0.35, ge=0, le=1)
     free_shipping_cost: float = Field(75000, ge=0)
@@ -380,10 +382,11 @@ class IncrementalityReport(BaseModel):
     control_count: int
     treated_purchase_rate: float
     control_purchase_rate: float
-    absolute_lift: float
+    absolute_lift: float | None = None
     relative_lift: Optional[float] = None
-    confidence_interval_low: float = 0
-    confidence_interval_high: float = 0
+    confidence_interval_low: float | None = None
+    confidence_interval_high: float | None = None
+    measurement_basis: str = "historical_feedback_only"
     significant: bool = False
     notes: list[str] = Field(default_factory=list)
 
