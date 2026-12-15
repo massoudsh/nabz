@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
 from statistics import mean
 
-from app import feedback_store, guardrails as guardrail_module, policy
+from app import clock, feedback_store, guardrails as guardrail_module, policy
 from app.catalog import ACTION_METADATA
 from app.channels import render_message
 from app.insights import recommend_cross_sell, recommend_send_time, rfm_profile
@@ -43,14 +42,6 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, value))
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _today() -> date:
-    return date.today()
-
-
 def compute_signals(customer: Customer) -> dict[str, float]:
     """محاسبه‌ی امتیاز هر سیگنال بین ۰ و ۱ — docs/ARCHITECTURE.md بخش ۳."""
 
@@ -66,7 +57,7 @@ def compute_signals(customer: Customer) -> dict[str, float]:
     if not orders:
         churn_risk = 0.4
     else:
-        days_since_last = (_today() - orders[-1].ordered_at).days
+        days_since_last = (clock.today() - orders[-1].ordered_at).days
         if len(orders) >= 2:
             gaps = [
                 (orders[i + 1].ordered_at - orders[i].ordered_at).days
@@ -89,7 +80,7 @@ def compute_signals(customer: Customer) -> dict[str, float]:
 
     if customer.cart.status == CartStatus.ABANDONED:
         if customer.cart.updated_at:
-            hours_since = (_now() - customer.cart.updated_at).total_seconds() / 3600
+            hours_since = (clock.now() - customer.cart.updated_at).total_seconds() / 3600
         else:
             hours_since = 24
         recency_component = _clamp(1 - hours_since / 72)
@@ -102,7 +93,7 @@ def compute_signals(customer: Customer) -> dict[str, float]:
 
     conversation_intent_signal = 0.0
     for conv in customer.recent_conversations:
-        hours_since = (_now() - conv.occurred_at).total_seconds() / 3600
+        hours_since = (clock.now() - conv.occurred_at).total_seconds() / 3600
         if conv.intent in (ConversationIntent.PRICE_QUESTION, ConversationIntent.INTEREST):
             if hours_since <= 48:
                 conversation_intent_signal = max(
