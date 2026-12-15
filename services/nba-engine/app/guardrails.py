@@ -53,20 +53,26 @@ def incentive_cost(action: Action, basket: float, config: GuardrailConfig) -> fl
     return 0.0
 
 
-def economics(action: Action, confidence: float, basket: float, config: GuardrailConfig) -> Economics:
+def economics(
+    action: Action, basket: float, config: GuardrailConfig, *, purchase_rate: float = 1,
+    baseline_rate: float = 0,
+) -> Economics:
+    """Contribution per redemption by default; incremental scenario with explicit rates."""
+    if action == Action.DO_NOT_DISTURB:
+        return Economics(basket, 0, 0, 0)
     cost = incentive_cost(action, basket, config)
-    revenue = basket * confidence
-    profit = revenue * config.gross_margin_rate - cost
+    revenue = basket * purchase_rate
+    profit = basket * (purchase_rate - baseline_rate) * config.gross_margin_rate - cost * purchase_rate
     return Economics(
         basket_value=round(basket, 0),
-        incentive_cost=round(cost, 0),
-        expected_revenue=round(revenue, 0),
-        expected_profit=round(profit, 0),
+        incentive_cost=cost,
+        expected_revenue=revenue,
+        expected_profit=profit,
     )
 
 
-def _is_viable(action: Action, confidence: float, basket: float, config: GuardrailConfig) -> tuple[bool, Economics]:
-    economics_result = economics(action, confidence, basket, config)
+def _is_viable(action: Action, basket: float, config: GuardrailConfig) -> tuple[bool, Economics]:
+    economics_result = economics(action, basket, config)
     if economics_result.expected_profit < config.minimum_expected_profit:
         return False, economics_result
     if config.monthly_budget is not None:
@@ -79,12 +85,11 @@ def _is_viable(action: Action, confidence: float, basket: float, config: Guardra
 def apply_guardrail(
     customer: Customer,
     action: Action,
-    confidence: float,
     config: GuardrailConfig,
 ) -> tuple[Action, GuardrailOutcome]:
     """در صورت زیان‌ده بودن، اقدام را در زنجیره تنزل می‌دهد و دلیل را برمی‌گرداند."""
     if action in (Action.DO_NOT_DISTURB, Action.REMINDER):
-        result = economics(action, confidence, basket_value(customer), config)
+        result = economics(action, basket_value(customer), config)
         return action, GuardrailOutcome(
             applied=True,
             original_action=action,
@@ -94,7 +99,7 @@ def apply_guardrail(
         )
 
     basket = basket_value(customer)
-    viable, result = _is_viable(action, confidence, basket, config)
+    viable, result = _is_viable(action, basket, config)
 
     if viable:
         return action, GuardrailOutcome(
@@ -114,13 +119,13 @@ def apply_guardrail(
         f"بودجه‌ی ماهانه‌ی مشوق کافی نبود؛ اقدام «{ACTION_METADATA[action]['label_fa']}» متوقف شد"
         if budget_blocked
         else (
-            f"سود مورد انتظار ({result.expected_profit:,.0f} تومان) کمتر از حداقل مجاز است؛ "
+            f"سود به‌ازای سفارش ({result.expected_profit:,.0f} تومان) کمتر از حداقل مجاز است؛ "
             f"«{ACTION_METADATA[action]['label_fa']}» ارسال نشد"
         )
     )
 
     for alternative in _DOWNGRADE_CHAIN.get(action, [Action.REMINDER]):
-        alternative_viable, alternative_economics = _is_viable(alternative, confidence, basket, config)
+        alternative_viable, alternative_economics = _is_viable(alternative, basket, config)
         if alternative_viable:
             return alternative, GuardrailOutcome(
                 applied=True,
@@ -140,7 +145,7 @@ def apply_guardrail(
         final_action=Action.REMINDER,
         downgraded=True,
         reason_fa=reason + " و یادآوری ساده جایگزین شد",
-        expected_profit=economics(Action.REMINDER, confidence, basket, config).expected_profit,
+        expected_profit=economics(Action.REMINDER, basket, config).expected_profit,
         incentive_cost=0,
         budget_remaining=remaining,
     )

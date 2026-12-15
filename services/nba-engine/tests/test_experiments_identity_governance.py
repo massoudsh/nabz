@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from fastapi.testclient import TestClient
 
 from app import decision_store, experiments
+from app.engine import RULE_VERSION
 from app.main import app
 from app.models import IncrementalityGroup
 
@@ -154,7 +155,7 @@ def test_bulk_review_and_audit_trail():
         json={"customer_id": "c_audit", "name": "نگار"},
     )
     assert decision.status_code == 200
-    assert decision.json()["rule_version"] == "2"
+    assert decision.json()["rule_version"] == RULE_VERSION
 
     entries = [entry for entry in client.get("/reports/audit").json()["entries"] if entry["customer_id"] == "c_audit"]
     assert entries

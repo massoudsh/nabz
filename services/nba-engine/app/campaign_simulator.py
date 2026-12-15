@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from app.demo import customer_by_id
 from app.engine import decide
-from app.guardrails import basket_value as _basket_value
-from app.guardrails import economics as _economics
+from app.guardrails import basket_value, economics
 from app.models import (
     CampaignSimulation,
     CampaignSimulationItem,
@@ -28,15 +27,21 @@ def simulate_demo_campaign(request: CampaignSimulationRequest) -> CampaignSimula
     config = _config_from_request(request)
     items: list[CampaignSimulationItem] = []
 
-    for customer_id in request.customer_ids:
+    for customer_id in dict.fromkeys(request.customer_ids):
         customer = customer_by_id(customer_id)
         if customer is None:
             continue
 
-        # تصمیم با محافظ پیش‌فرض گرفته می‌شود؛ سپس همان تصمیم با اقتصاد سناریوی کمپین ارزیابی می‌شود.
-        decision = decide(customer)
-        basket = _basket_value(customer)
-        result = _economics(decision.recommended_action, decision.confidence, basket, config)
+        decision = decide(customer, config)
+        # Evaluate the candidate, not its cheaper fallback, in the what-if scenario.
+        action = decision.recommended_action
+        if not decision.do_not_disturb and decision.guardrail and decision.guardrail.original_action:
+            action = decision.guardrail.original_action
+        basket = basket_value(customer)
+        result = economics(
+            action, basket, config,
+            purchase_rate=request.purchase_rate, baseline_rate=request.baseline_rate,
+        )
 
         is_held = decision.do_not_disturb or result.expected_profit < request.minimum_expected_profit
         if decision.do_not_disturb:
@@ -49,11 +54,11 @@ def simulate_demo_campaign(request: CampaignSimulationRequest) -> CampaignSimula
             CampaignSimulationItem(
                 customer_id=customer.customer_id,
                 customer_name=customer.name,
-                action=decision.recommended_action,
+                action=action,
                 channel=decision.channel,
                 basket_value=round(basket),
                 confidence=decision.confidence,
-                incentive_cost=round(result.incentive_cost),
+                incentive_cost=round(result.incentive_cost * request.purchase_rate),
                 expected_revenue=round(result.expected_revenue),
                 expected_profit=round(result.expected_profit),
                 is_profitable=not is_held,
