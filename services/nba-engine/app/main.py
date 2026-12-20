@@ -1,8 +1,9 @@
 """نبض — Next-Best-Action API. اجرا: uvicorn app.main:app --reload"""
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from app import (
     campaign_simulator,
@@ -16,6 +17,7 @@ from app import (
     policy,
 )
 from app.admin import router as admin_router
+from app.audience import AudienceFilters, AudiencePreview, AudienceRequest, DuplicateCustomerError, preview
 from app.auth import require_api_key
 from app.catalog import ACTION_METADATA
 from app.db import init_db
@@ -160,6 +162,21 @@ def decide_demo_customer(customer_id: str) -> Decision:
 @app.post("/demo/simulations", response_model=CampaignSimulation, dependencies=[Depends(require_api_key)])
 def simulate_demo_campaign(request: CampaignSimulationRequest) -> CampaignSimulation:
     return campaign_simulator.simulate_demo_campaign(request)
+
+
+@app.get("/demo/audience", response_model=AudiencePreview)
+def preview_demo_audience(filters: Annotated[AudienceFilters, Query()]) -> AudiencePreview:
+    """Public dry-run on fixed synthetic profiles only; no merchant data is read."""
+    return preview(demo.customers(), filters, synthetic=True)
+
+
+@app.post("/audiences/preview", response_model=AudiencePreview, dependencies=[Depends(require_api_key)])
+def preview_audience(request: AudienceRequest) -> AudiencePreview:
+    """Read-only preflight for caller-supplied profiles. Never queues or sends messages."""
+    try:
+        return preview(request.customers, request.filters)
+    except DuplicateCustomerError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/insights/segment", response_model=RfmProfile, dependencies=[Depends(require_api_key)])

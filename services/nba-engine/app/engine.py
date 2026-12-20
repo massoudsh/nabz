@@ -208,10 +208,13 @@ def _select_action(
     return Action.REMINDER, 0.4, reasoning
 
 
-def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) -> Decision:
+def decide(
+    customer: Customer, guardrail_config: GuardrailConfig | None = None, *,
+    at: datetime | None = None, use_feedback: bool = True,
+) -> Decision:
     """اجرای قوانین اولویت‌دار + سیاست تماس + محافظ سودآوری."""
     config = guardrail_config or customer.guardrails or GuardrailConfig()
-    at = clock.now()
+    at = at or clock.now()
     cart_time = _cart_time(customer, at)
     signals = compute_signals(customer, at)
     action, confidence, reasoning = _select_action(customer, signals, cart_time)
@@ -220,7 +223,7 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
     profile = rfm_profile(customer)
     cross_sell = recommend_cross_sell(customer)
 
-    ranking = policy.rank_channels(customer, action, at)
+    ranking = policy.rank_channels(customer, action, at, use_feedback=use_feedback)
     allowed_channels = [item for item in ranking.recommendations if item.allowed]
 
     if action != Action.DO_NOT_DISTURB:
@@ -246,7 +249,7 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
     guardrail_outcome: GuardrailOutcome | None = None
 
     if action != Action.DO_NOT_DISTURB:
-        adjustment = _adaptive_adjustment(action)
+        adjustment = _adaptive_adjustment(action) if use_feedback else 0.0
         if adjustment != 0.0:
             reasoning.append(
                 f"امتیاز بر اساس نرخ خرید واقعی این اقدام در بازخوردهای قبلی تنظیم شد ({adjustment:+.2f})"
@@ -266,7 +269,7 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
             final_action=Action.DO_NOT_DISTURB,
         )
 
-    send_at = None
+    send_at = earliest_contact_at = None
     if action != Action.DO_NOT_DISTURB:
         if cart_driven and cart_time is not None:
             send_at = policy.next_send_window(customer, max(at, cart_time + _CART_DELAY))
@@ -280,8 +283,10 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
                 send_at = None
             elif at < cart_time + _CART_DELAY:
                 reasoning.append("پیگیری سبد تا ۲۴ ساعت پس از رهاشدن به تعویق افتاد")
+            earliest_contact_at = send_at
         else:
-            send_at = policy_outcome.deferred_until or recommend_send_time(customer)
+            earliest_contact_at = policy_outcome.deferred_until or at
+            send_at = policy_outcome.deferred_until or recommend_send_time(customer, at)
 
     do_not_disturb = action == Action.DO_NOT_DISTURB
     message = "" if action == Action.DO_NOT_DISTURB else render_message(action, channel, customer.name)
@@ -299,6 +304,7 @@ def decide(customer: Customer, guardrail_config: GuardrailConfig | None = None) 
         segment=profile.segment,
         segment_label_fa=profile.segment_label_fa,
         recommended_send_at=send_at,
+        earliest_contact_at=earliest_contact_at,
         cross_sell_category=cross_sell,
         loyalty_tier=profile.loyalty_tier,
         policy=policy_outcome,
