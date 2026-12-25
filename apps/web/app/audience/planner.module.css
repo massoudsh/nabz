@@ -1,0 +1,34 @@
+.planner { padding-block: clamp(36px, 6vw, 86px); }
+.hero { border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 26px; }
+.hero h1 { font-size: clamp(2.35rem, 5vw, 4.2rem); line-height: 1.24; margin-bottom: 12px; }
+.hero p:last-child, .muted { color: var(--muted); }
+.hero p:last-child { max-width: 670px; margin-bottom: 0; }
+.layout { display: grid; grid-template-columns: minmax(245px, .75fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.panel, .member, .metrics > div { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 16px; }
+.panel h2, .results h2 { font-size: 1.15rem; margin-bottom: 8px; }
+.presets, .mix { display: flex; flex-wrap: wrap; gap: 7px; }
+.presets a, .mix li { padding: 4px 9px; border-radius: 8px; background: var(--surface-raised); font-size: .78rem; }
+.presets a { min-height: 34px; display: inline-flex; align-items: center; border: 1px solid transparent; }
+.presets a:hover, .presets a[aria-current] { border-color: var(--accent); color: var(--accent); }
+.filters { display: grid; gap: 12px; margin-top: 18px; }
+.filters label { color: var(--muted); font-size: .82rem; }
+.filters select { display: block; inline-size: 100%; min-height: 42px; margin-top: 4px; color: var(--text); color-scheme: dark; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 6px 8px; }
+.planner :is(a, button, select, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.metrics dt { color: var(--muted); font-size: .8rem; }
+.metrics dd { margin: 0; font-size: 1.7rem; font-weight: 700; }
+.exposure { border-inline-start: 2px solid var(--accent); background: var(--accent-soft); padding: 10px 12px; margin-bottom: 12px; font-size: .86rem; }
+.exposure p { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }
+.mix { list-style: none; padding: 0; margin: 0 0 16px; }
+.mix b { color: var(--green); margin-inline-start: 4px; }
+.member { margin-bottom: 8px; }
+.memberHeading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; align-items: start; }
+.memberHeading h3, .memberHeading p { margin: 0; }
+.memberHeading p, .timing, .member details { font-size: .82rem; color: var(--muted); }
+.member details { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 6px; }
+.member summary { cursor: pointer; color: var(--text); }
+.badge { padding: 3px 8px; border-radius: 8px; background: var(--surface-raised); font-size: .74rem; }
+.badge[data-status="held"] { background: var(--accent-soft); color: var(--accent); }
+.badge[data-status="ready"] { color: var(--green); }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 410px) { .metrics > div { padding: 8px; } .metrics dt { font-size: .72rem; } }

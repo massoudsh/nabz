@@ -180,6 +180,7 @@ class Decision(BaseModel):
     segment: CustomerSegment = CustomerSegment.NEEDS_ATTENTION
     segment_label_fa: str = "نیازمند توجه"
     recommended_send_at: Optional[datetime] = None
+    earliest_contact_at: Optional[datetime] = None
     cross_sell_category: Optional[str] = None
     loyalty_tier: str = "bronze"
 

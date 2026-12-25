@@ -2,6 +2,7 @@ import Link from "next/link";
 
 const navigation = [
   { href: "/dashboard", label: "میز کار" },
+  { href: "/audience", label: "برنامه‌ریز مخاطبان" },
   { href: "/how-it-works", label: "چطور کار می‌کند" },
   { href: "/demo", label: "دموی موتور" },
   { href: "/pricing", label: "پلن‌ها" },
@@ -36,6 +37,7 @@ export function Footer() {
       <div className="container footer-content">
         <Brand />
         <p>نبض، تصمیم بعدی هر مشتری را روشن می‌کند.</p>
+        <Link href="/audience">برنامه‌ریز مخاطبان</Link>
         <span>© ۱۴۰۵ نبض</span>
       </div>
     </footer>

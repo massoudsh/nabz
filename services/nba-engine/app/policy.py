@@ -154,7 +154,9 @@ def _fatigue_ratio(customer: Customer, channel: Channel) -> float:
     return min(sent / cap, 1.0)
 
 
-def rank_channels(customer: Customer, action, at: datetime | None = None) -> ChannelRanking:
+def rank_channels(
+    customer: Customer, action, at: datetime | None = None, *, use_feedback: bool = True
+) -> ChannelRanking:
     """امتیاز هر کانال بر پایه‌ی ترجیح، سابقه‌ی خرید و خستگی تماس."""
     recommendations: list[ChannelRecommendation] = []
     for channel in Channel:
@@ -171,7 +173,8 @@ def rank_channels(customer: Customer, action, at: datetime | None = None) -> Cha
             continue
 
         score = _PREFERRED_BASE if channel == customer.preferred_channel else _OTHER_BASE
-        score += _history_score(action, channel)
+        if use_feedback:
+            score += _history_score(action, channel)
         score -= _FATIGUE_PENALTY * _fatigue_ratio(customer, channel)
 
         reasons = []

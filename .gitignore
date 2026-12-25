@@ -14,8 +14,6 @@ node_modules/
 *.log
 .noqte/
 .whisper-cache/
-.next/
-
 # TypeScript incremental build output
 tsconfig.tsbuildinfo
 

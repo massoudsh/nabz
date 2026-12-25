@@ -161,7 +161,7 @@ def rfm_profile(customer: Customer) -> RfmProfile:
     )
 
 
-def recommend_send_time(customer: Customer) -> datetime:
+def recommend_send_time(customer: Customer, at: datetime | None = None) -> datetime:
     """ساعت تعامل واقعی مشتری را (به وقت محلی خودش) پیدا و در پنجره‌ی مجاز برمی‌گرداند."""
     local_observations = [
         policy.local_time(customer, conversation.occurred_at).hour
@@ -173,7 +173,7 @@ def recommend_send_time(customer: Customer) -> datetime:
     hour = Counter(local_observations).most_common(1)[0][0] if local_observations else _DEFAULT_SEND_HOUR
     hour = max(_MIN_SEND_HOUR, min(_MAX_SEND_HOUR, hour))
 
-    now_local = policy.local_time(customer)
+    now_local = policy.local_time(customer, at)
     target = now_local.replace(hour=hour, minute=0, second=0, microsecond=0)
     if target <= now_local:
         target += timedelta(days=1)
